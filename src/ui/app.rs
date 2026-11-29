@@ -618,7 +618,15 @@ impl App {
         });
     }
 
-    fn close_tab(&mut self, index: usize) {
+    fn close_tab(&mut self, index: usize) -> bool {
+        if self
+            .tabs
+            .get_mut(index)
+            .and_then(|tab| tab.browser.as_mut())
+            .is_some_and(|browser| !browser.close_editors())
+        {
+            return false;
+        }
         if let Some(tab) = self.tabs.get_mut(index) {
             tab.monitor.stop();
             if let Some(backend) = tab.backend.lock().unwrap().as_ref() {
@@ -638,6 +646,7 @@ impl App {
         if let Some(tab) = self.tabs.get_mut(self.active) {
             tab.view.want_focus = true;
         }
+        true
     }
 }
 
@@ -1149,6 +1158,18 @@ impl eframe::App for App {
         let _guard = self.runtime.enter();
         let ctx = ui.ctx().clone();
 
+        if ctx.input(|input| input.viewport().close_requested()) {
+            let mut pending_edits = false;
+            for tab in &mut self.tabs {
+                if let Some(browser) = &mut tab.browser {
+                    pending_edits |= !browser.close_editors();
+                }
+            }
+            if pending_edits {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            }
+        }
+
         self.sync_config(&ctx);
         self.record_window_size(&ctx);
         self.tick_blink(&ctx);
@@ -1219,6 +1240,11 @@ impl eframe::App for App {
                 self.tab_content(ui);
             });
 
+        for tab in &mut self.tabs {
+            if let Some(browser) = &mut tab.browser {
+                browser.editors_ui(&ctx);
+            }
+        }
         self.dialogs(&ctx);
     }
 
@@ -1498,8 +1524,9 @@ impl App {
         let Some(session) = self.tabs.get(index).map(|tab| tab.session.clone()) else {
             return;
         };
-        self.close_tab(index);
-        self.launch(session);
+        if self.close_tab(index) {
+            self.launch(session);
+        }
     }
 
     /// Close the tab on screen and open the same session again.
@@ -3297,7 +3324,9 @@ impl App {
                 self.active = index;
                 self.toggle_browser();
             }
-            TerminalMenuAction::CloseTab => self.close_tab(index),
+            TerminalMenuAction::CloseTab => {
+                self.close_tab(index);
+            }
         }
     }
 }

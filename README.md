@@ -12,7 +12,7 @@
 | 工作场景 | 功能 |
 | --- | --- |
 | 连接与排障 | SSH / 本地终端、多标签切换、会话分组与搜索、中英文混排和彩色日志 |
-| 部署与文件管理 | 远程 / 本地双栏 SFTP、文件夹递归上传下载、逐文件进度和取消、远程权限编辑 |
+| 部署与文件管理 | 远程 / 本地双栏 SFTP、内置文本编辑与保存上传、文件夹递归上传下载、逐文件进度和取消、远程权限编辑 |
 | 服务器调用本机资源 | 多目录反向工作区、Linux sshfs 挂载、本机任务执行、日志与退出码 |
 | 连接基础设施 | 本地 / 远程 / SOCKS5 隧道、JumpServer SSH / SFTP 接入、服务器状态监控 |
 | 日常使用 | 中英文界面、三套界面主题、四套终端配色、可选会话文件加密、内置更新 |
@@ -38,6 +38,8 @@ GUI 与 CLI 共用 `src/ssh`、`src/terminal` 和配置代码。连接、认证�
 
 SFTP 可以作为独立标签页打开，也可以停靠在终端右侧。双栏界面用于浏览远程与本地目录，支持上传、下载、拖放、目录操作及文件属性查看。
 
+右击远程文件并选择「文本编辑」，即可下载到独立的本地临时缓存并在内置编辑器中打开。点击「保存」或按 `Ctrl+S`（macOS 为 `Cmd+S`）会自动上传回服务器原路径；上传失败可保留内容重试。关闭编辑器会删除缓存，有未保存的修改时可选择保存并关闭、放弃修改或取消。支持最大 8 MiB 的 UTF-8 文本，保留 UTF-8 BOM 和 LF / CRLF 换行格式。
+
 ![SFTP 独立标签页：远程与本地目录、文件大小及修改时间](docs/screenshots/sftp.png)
 
 ### 多目录反向工作区
@@ -54,14 +56,14 @@ SFTP 可以作为独立标签页打开，也可以停靠在终端右侧。双栏
 
 ## 下载
 
-最新版本：[v0.3.5](https://github.com/0alexwu0/ImGoSSH/releases/tag/v0.3.5)
+最新版本：[v0.3.6](https://github.com/0alexwu0/ImGoSSH/releases/tag/v0.3.6)
 
 | 平台 | 安装包 | 运行方式 |
 | --- | --- | --- |
-| Windows x86-64 | [ZIP](https://github.com/0alexwu0/ImGoSSH/releases/download/v0.3.5/ImGoSSH-0.3.5-windows-x64.zip) | 解压后运行 `imgossh.exe` |
-| Linux x86-64 | [tar.gz](https://github.com/0alexwu0/ImGoSSH/releases/download/v0.3.5/ImGoSSH-0.3.5-linux-x86_64.tar.gz) | 解压后执行 `./imgossh` |
-| macOS Apple Silicon | [ZIP](https://github.com/0alexwu0/ImGoSSH/releases/download/v0.3.5/ImGoSSH-0.3.5-macos-aarch64.zip) | 解压后执行 `./imgossh` |
-| macOS Intel | [ZIP](https://github.com/0alexwu0/ImGoSSH/releases/download/v0.3.5/ImGoSSH-0.3.5-macos-x86_64.zip) | 解压后执行 `./imgossh` |
+| Windows x86-64 | [ZIP](https://github.com/0alexwu0/ImGoSSH/releases/download/v0.3.6/ImGoSSH-0.3.6-windows-x64.zip) | 解压后运行 `imgossh.exe` |
+| Linux x86-64 | [tar.gz](https://github.com/0alexwu0/ImGoSSH/releases/download/v0.3.6/ImGoSSH-0.3.6-linux-x86_64.tar.gz) | 解压后执行 `./imgossh` |
+| macOS Apple Silicon | [ZIP](https://github.com/0alexwu0/ImGoSSH/releases/download/v0.3.6/ImGoSSH-0.3.6-macos-aarch64.zip) | 解压后执行 `./imgossh` |
+| macOS Intel | [ZIP](https://github.com/0alexwu0/ImGoSSH/releases/download/v0.3.6/ImGoSSH-0.3.6-macos-x86_64.zip) | 解压后执行 `./imgossh` |
 
 每个压缩包都包含图形客户端、`igssh`、`igscp`、`igsftp`、`LICENSE`、`README.md`、使用文档、JumpServer 连接器和反向工作区辅助脚本。Release 页面同时提供 SHA-256 校验值。
 
@@ -70,6 +72,15 @@ Linux 版本面向 glibc 2.35 及以上环境。macOS 版本目前没有开发�
 ```bash
 xattr -dr com.apple.quarantine <解压目录>
 ```
+
+## v0.3.6 更新
+
+- SFTP 远程文件右键菜单新增「文本编辑」，自动下载到独立临时缓存并使用内置编辑器打开。
+- 点击「保存」或按 `Ctrl+S`（macOS 为 `Cmd+S`）自动上传回服务器原路径，成功后刷新文件列表；上传失败时保留内容以便重试。
+- 关闭编辑器自动清理本地缓存；未保存修改支持保存并关闭、放弃修改或取消，上传过程中关闭会等待同步完成。
+- 支持最大 8 MiB 的 UTF-8 文本，保留 BOM 和 LF / CRLF 换行格式；重复打开同一路径会聚焦已有编辑窗口。
+
+详细说明见 [v0.3.6 发布说明](docs/release-0.3.6.md)。
 
 ## v0.3.5 更新
 
@@ -171,6 +182,8 @@ Windows 下已有 ImGoSSH 接收窗口时，JumpServer 连接会在该窗口中�
 - 终端右侧停靠远程 / 本地双栏文件浏览器；窄窗口自动切换为单栏模式。
 - 浏览目录、前进后退、返回上级、刷新、新建目录、重命名、删除和属性查看。
 - 文件上传、下载、另存为和拖放操作。
+- 右击远程文件选择「文本编辑」，在内置编辑器中修改并保存上传到原路径；支持 `Ctrl+S`（macOS 为 `Cmd+S`）。
+- 编辑器关闭后自动删除临时缓存；未保存时提示处理，上传失败时保留内容供重试。支持最大 8 MiB 的 UTF-8 文本及 BOM、LF / CRLF 换行格式。
 - 上传文件夹时递归保留目录结构；文件夹中的每个文件单独显示大小、速率、状态和进度。
 - 空目录、空文件和嵌套目录都会保留；传输可以单独取消，进度列表支持滚动查看。
 - 属性窗口支持查看大小、时间和权限，并可直接修改远端权限。

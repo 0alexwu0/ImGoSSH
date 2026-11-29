@@ -16,6 +16,7 @@ mod security;
 pub mod sidebar;
 mod sync;
 pub mod terminal;
+mod text_editor;
 pub mod theme;
 #[cfg(target_os = "windows")]
 mod windows_caption;

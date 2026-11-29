@@ -16,6 +16,7 @@ use crate::ssh::sftp::{self, Entry, Kind};
 use crate::ssh::transfer::{Direction, Job, Phase, Progress, Queue};
 use crate::t;
 use crate::ui::properties::{self, Info, Properties};
+use crate::ui::text_editor::TextEditor;
 use crate::ui::{fill_rect, theme};
 use crate::util::{human_rate, human_size, human_time, remote_join};
 
@@ -106,6 +107,7 @@ pub struct Browser {
     jobs: Vec<Tracked>,
     /// The properties window, while one is open.
     props: Option<Properties>,
+    editors: Vec<TextEditor>,
     /// A delete waiting for its confirmation.
     pending_delete: Option<PendingDelete>,
     /// Something changed out of sight; each pane asks once.
@@ -148,12 +150,33 @@ impl Browser {
             pane: Pane::Remote,
             jobs: Vec::new(),
             props: None,
+            editors: Vec::new(),
             pending_delete: None,
             dirty_remote: false,
             dirty_local: false,
             rx,
             tx,
         }
+    }
+
+    /// Render editors even when this browser's tab or dock is hidden.
+    pub fn editors_ui(&mut self, ctx: &egui::Context) {
+        self.editors.retain_mut(|editor| {
+            let (closed, uploaded) = editor.ui(ctx);
+            self.dirty_remote |= uploaded;
+            !closed
+        });
+    }
+
+    /// Resolve pending edits before disconnecting their session.
+    pub fn close_editors(&mut self) -> bool {
+        let pending = self.editors.iter().any(TextEditor::needs_attention);
+        if pending {
+            for editor in &mut self.editors {
+                editor.request_close();
+            }
+        }
+        !pending
     }
 
     /// Ask the server for `path`; results arrive on a later frame.
@@ -653,6 +676,18 @@ impl Browser {
         if let Some(entry) = remote.save_as {
             self.download_somewhere(conn, queue, &entry);
         }
+        if let (Some(entry), Some(conn)) = (remote.edit, conn) {
+            if let Some(editor) = self
+                .editors
+                .iter_mut()
+                .find(|editor| editor.path == entry.path)
+            {
+                editor.focus();
+            } else {
+                self.editors
+                    .push(TextEditor::open(conn.clone(), entry.path, ui.ctx()));
+            }
+        }
         if let Some(entry) = remote.properties {
             if let Some(conn) = conn {
                 self.props = Some(Properties::remote(conn, remote_info(&entry)));
@@ -1024,6 +1059,14 @@ impl Browser {
                                 }
                             }
                             response.context_menu(|ui| {
+                                if connected
+                                    && matches!(entry.kind, Kind::File | Kind::Symlink)
+                                    && ui.button(t!("Edit text")).clicked()
+                                {
+                                    cmd.edit = Some(entry.clone());
+                                    self.selected = Some(index);
+                                    ui.close();
+                                }
                                 if entry.is_dir() && ui.button(t!("Open")).clicked() {
                                     cmd.navigate = Some(entry.path.clone());
                                     self.selected = Some(index);
@@ -1430,6 +1473,7 @@ impl Browser {
 
 #[derive(Default)]
 struct RemoteCmd {
+    edit: Option<Entry>,
     navigate: Option<String>,
     download_entry: Option<Entry>,
     /// Download, but ask where first.
