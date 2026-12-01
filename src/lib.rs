@@ -18,6 +18,7 @@ pub mod config;
 mod dropbox;
 pub mod i18n;
 pub mod icon;
+pub mod import;
 #[cfg(windows)]
 pub mod instance;
 pub mod jumpserver;

@@ -56,14 +56,14 @@ SFTP 可以作为独立标签页打开，也可以停靠在终端右侧。双栏
 
 ## 下载
 
-最新版本：[v0.3.7](https://github.com/0alexwu0/ImGoSSH/releases/tag/v0.3.7)
+最新版本：[v0.3.8](https://github.com/0alexwu0/ImGoSSH/releases/tag/v0.3.8)
 
 | 平台 | 安装包 | 运行方式 |
 | --- | --- | --- |
-| Windows x86-64 | [ZIP](https://github.com/0alexwu0/ImGoSSH/releases/download/v0.3.7/ImGoSSH-0.3.7-windows-x64.zip) | 解压后运行 `imgossh.exe` |
-| Linux x86-64 | [tar.gz](https://github.com/0alexwu0/ImGoSSH/releases/download/v0.3.7/ImGoSSH-0.3.7-linux-x86_64.tar.gz) | 解压后执行 `./imgossh` |
-| macOS Apple Silicon | [ZIP](https://github.com/0alexwu0/ImGoSSH/releases/download/v0.3.7/ImGoSSH-0.3.7-macos-aarch64.zip) | 解压后执行 `./imgossh` |
-| macOS Intel | [ZIP](https://github.com/0alexwu0/ImGoSSH/releases/download/v0.3.7/ImGoSSH-0.3.7-macos-x86_64.zip) | 解压后执行 `./imgossh` |
+| Windows x86-64 | [ZIP](https://github.com/0alexwu0/ImGoSSH/releases/download/v0.3.8/ImGoSSH-0.3.8-windows-x64.zip) | 解压后运行 `imgossh.exe` |
+| Linux x86-64 | [tar.gz](https://github.com/0alexwu0/ImGoSSH/releases/download/v0.3.8/ImGoSSH-0.3.8-linux-x86_64.tar.gz) | 解压后执行 `./imgossh` |
+| macOS Apple Silicon | [ZIP](https://github.com/0alexwu0/ImGoSSH/releases/download/v0.3.8/ImGoSSH-0.3.8-macos-aarch64.zip) | 解压后执行 `./imgossh` |
+| macOS Intel | [ZIP](https://github.com/0alexwu0/ImGoSSH/releases/download/v0.3.8/ImGoSSH-0.3.8-macos-x86_64.zip) | 解压后执行 `./imgossh` |
 
 每个压缩包都包含图形客户端、`igssh`、`igscp`、`igsftp`、`LICENSE`、`README.md`、使用文档、JumpServer 连接器和反向工作区辅助脚本。Release 页面同时提供 SHA-256 校验值。
 
@@ -72,6 +72,15 @@ Linux 版本面向 glibc 2.35 及以上环境。macOS 版本目前没有开发�
 ```bash
 xattr -dr com.apple.quarantine <解压目录>
 ```
+
+## v0.3.8 更新
+
+- 新增「会话 → 导入 SSH 会话…」及侧栏导入入口，支持预览、勾选、分组保留和重复连接检测。
+- 支持 FinalShell 的 `conn` 目录、JSON 和 ZIP，恢复连接与分组，可在本机解码两种旧版密码格式；不支持的密码和私钥引用会提示补填。
+- 同时支持 OpenSSH、Xshell、PuTTY、MobaXterm、WindTerm 和 SecureCRT 的常见配置格式，兼容 UTF-8 与带 BOM 的 UTF-16。
+- 导入沿用会话文件加密与密码保存设置，保留已有会话；保存失败时回滚新增会话。
+
+详细说明见 [v0.3.8 发布说明](docs/release-0.3.8.md)。
 
 ## v0.3.7 更新
 
@@ -147,6 +156,26 @@ xattr -dr com.apple.quarantine <解压目录>
 2. 点击「新建 SSH 会话」，填写主机、端口、用户名及认证方式，保存并连接。
 3. 首次连接时核对服务器的主机密钥指纹，再决定是否信任。
 4. 在终端执行命令，通过右侧 SFTP 浏览器管理文件；需要时打开传输队列查看任务。
+
+### 从其他 SSH 工具导入
+
+打开「会话 → 导入 SSH 会话…」，或点击左侧会话面板的「导入…」。选择来源后选择配置文件或目录，预览连接与兼容性提示，再点击「导入选中项」。支持多选文件、分组保留和重复检测；原有会话不删除，主机、端口、用户名和协议相同的连接自动跳过。
+
+| 来源 | 可选择的数据 |
+| --- | --- |
+| **FinalShell** | **`conn` 目录、导出的 `*_connect_config.json`、JSON 数组或 ZIP 压缩包** |
+| OpenSSH | `~/.ssh/config` |
+| Xshell | `.xsh` 文件或 `Sessions` 目录，支持带 BOM 的 UTF-16 |
+| PuTTY | 从 `HKEY_CURRENT_USER\Software\SimonTatham\PuTTY\Sessions` 导出的 `.reg` |
+| MobaXterm | `MobaXterm.ini`、`.mxtsessions` 或 `.moba` |
+| WindTerm | `profiles/default.v10/terminal/user.sessions` |
+| SecureCRT | `Sessions` 目录或 `.ini` 文件 |
+
+FinalShell 常见数据位置为 Windows 的 `%LOCALAPPDATA%\finalshell\conn`、Linux 的 `~/.finalshell/conn`，以及 macOS 的 `~/Library/FinalShell/conn`。可直接选择该目录，也可在 FinalShell 中导出连接后选择导出文件。导入名称、主机、端口、用户名，并根据文件夹记录和目录结构恢复分组；缺失的分组信息会显示提示。
+
+FinalShell 的两种旧版 DES 密码格式在本机解码，可勾选导入；不支持的密码格式会提示在连接时重新输入。是否保存密码遵守「设置 → 配置 → 保存密码」选项，导入后沿用当前会话文件的加密方式。FinalShell 内部私钥 ID 不会自动转换为私钥文件，需要在会话属性中重新选择 OpenSSH 私钥；其他工具的私钥路径请检查格式和文件是否仍然可用。
+
+导入器只迁移 SSH 连接基本配置，不执行源配置中的命令，不自动连接，不修改源文件。代理、跳板机、端口转发等高级配置及其他工具的加密凭据需手动补充。OpenSSH 的 `Host` 默认值和通配规则按首次赋值生效，`Include` 文件需单独导入，`Match` 块跳过。支持 UTF-8 和带 BOM 的 UTF-16，单个文件最大 4 MiB，总读取量最大 64 MiB；ZIP 直接读取而不解压到磁盘。
 
 也可以从命令行启动图形客户端：
 

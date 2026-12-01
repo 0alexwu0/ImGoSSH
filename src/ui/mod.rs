@@ -11,6 +11,7 @@
 pub mod app;
 pub mod browser;
 pub mod dialogs;
+mod import;
 pub mod properties;
 mod security;
 pub mod sidebar;

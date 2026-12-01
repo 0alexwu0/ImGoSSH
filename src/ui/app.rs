@@ -207,6 +207,7 @@ pub struct App {
     show_settings: bool,
     security: Option<super::security::SecurityDialog>,
     sync: Option<super::sync::SyncDialog>,
+    import: Option<super::import::ImportDialog>,
     deferred_startup: Option<Startup>,
     storage_error: Option<String>,
     jumpserver_report: Option<std::sync::mpsc::Receiver<anyhow::Result<crate::jumpserver::Report>>>,
@@ -311,6 +312,7 @@ impl App {
             show_settings: false,
             security,
             sync: None,
+            import: None,
             deferred_startup,
             storage_error,
             jumpserver_report,
@@ -1751,6 +1753,9 @@ impl App {
         if actions.open_settings {
             self.show_settings = true;
         }
+        if actions.import_sessions {
+            self.import = Some(super::import::ImportDialog::default());
+        }
     }
 }
 // ---------------------------------------------------------------------------
@@ -1763,6 +1768,10 @@ impl App {
         egui::Panel::top("menubar").show(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
                 egui::menu::MenuButton::new(t!("Session")).ui(ui, |ui| {
+                    if ui.button(t!("Import SSH sessions...")).clicked() {
+                        self.import = Some(super::import::ImportDialog::default());
+                        ui.close();
+                    }
                     if ui.button(t!("New local terminal\tCtrl+Shift+T")).clicked() {
                         let session = self.store.config.new_session(Protocol::Local);
                         self.launch(session);
@@ -3017,6 +3026,18 @@ impl App {
                 }
             }
         }
+        if self.security.is_none() && self.sync.is_none() {
+            if let Some(dialog) = &mut self.import {
+                match dialog.show(ctx, &mut self.store) {
+                    super::import::Action::Keep => {}
+                    super::import::Action::Close => self.import = None,
+                    super::import::Action::ChooseEncryption => {
+                        self.security = Some(super::security::SecurityDialog::offer(&self.store));
+                        ctx.request_repaint();
+                    }
+                }
+            }
+        }
         if let Some(receiver) = &self.jumpserver_report {
             if let Ok(result) = receiver.try_recv() {
                 self.jumpserver_report = None;
@@ -3568,6 +3589,7 @@ mod tests {
             security: None,
             sync: None,
             deferred_startup: None,
+            import: None,
             storage_error: None,
             jumpserver_report: None,
             jumpserver_notice: None,

@@ -2621,7 +2621,7 @@ dependencies = [
 
 [[package]]
 name = "imgossh"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "anyhow",
  "arboard",
@@ -2629,6 +2629,7 @@ dependencies = [
  "chrono",
  "clap",
  "crossterm",
+ "des",
  "dirs",
  "eframe",
  "egui",
@@ -2639,6 +2640,7 @@ dependencies = [
  "image",
  "keyring",
  "log",
+ "md5",
  "percent-encoding",
  "portable-pty",
  "rfd",

@@ -22,6 +22,7 @@ pub struct Actions {
     pub rename_folder: Option<String>,
     pub delete_folder: Option<String>,
     pub open_settings: bool,
+    pub import_sessions: bool,
 }
 
 /// A row the user right-clicked, so the app can show a menu.
@@ -145,6 +146,9 @@ impl Sidebar {
             let count = sessions.len().to_string();
             theme::badge(ui, &count, muted, ui.visuals().widgets.hovered.weak_bg_fill);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if theme::ghost(ui, t!("Import...")).clicked() {
+                    actions.import_sessions = true;
+                }
                 if theme::ghost(ui, t!("\u{2699}"))
                     .on_hover_text(t!("Settings"))
                     .clicked()
