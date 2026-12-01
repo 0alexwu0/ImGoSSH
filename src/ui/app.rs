@@ -102,6 +102,52 @@ impl Tab {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CloseTabs {
+    Current,
+    Others,
+    Left,
+    Right,
+}
+
+impl CloseTabs {
+    /// Descending indices keep later removals from changing earlier targets.
+    fn targets(self, index: usize, count: usize) -> Vec<usize> {
+        if index >= count {
+            return Vec::new();
+        }
+        (0..count)
+            .rev()
+            .filter(|&target| match self {
+                Self::Current => target == index,
+                Self::Others => target != index,
+                Self::Left => target < index,
+                Self::Right => target > index,
+            })
+            .collect()
+    }
+}
+
+fn tab_close_menu(ui: &mut Ui, index: usize, count: usize) -> Option<CloseTabs> {
+    let mut action = None;
+    for (label, mode, enabled) in [
+        (t!("Close current"), CloseTabs::Current, index < count),
+        (t!("Close others"), CloseTabs::Others, count > 1),
+        (t!("Close to the left"), CloseTabs::Left, index > 0),
+        (
+            t!("Close to the right"),
+            CloseTabs::Right,
+            index + 1 < count,
+        ),
+    ] {
+        if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+            action = Some(mode);
+            ui.close();
+        }
+    }
+    action
+}
+
 /// A question the engine asked, waiting for the user.
 struct Pending {
     request: Request,
@@ -155,7 +201,7 @@ pub struct App {
     pending: Option<Pending>,
     editor: Option<dialogs::SessionEditor>,
     editor_index: Option<usize>,
-    confirm_close: Option<usize>,
+    confirm_close: Option<Vec<usize>>,
     name_prompt: Option<NamePrompt>,
     workspace_runner: Option<WorkspaceRunner>,
     show_settings: bool,
@@ -619,6 +665,9 @@ impl App {
     }
 
     fn close_tab(&mut self, index: usize) -> bool {
+        if index >= self.tabs.len() {
+            return false;
+        }
         if self
             .tabs
             .get_mut(index)
@@ -638,15 +687,54 @@ impl App {
             }
         }
         self.tabs.remove(index);
-        if self.tabs.is_empty() {
-            self.active = 0;
+        if index < self.active {
+            self.active -= 1;
         } else if self.active >= self.tabs.len() {
-            self.active = self.tabs.len() - 1;
+            self.active = self.tabs.len().saturating_sub(1);
         }
+        // A different close action may remove tabs while confirmation is open.
+        self.confirm_close = self.confirm_close.take().and_then(|targets| {
+            let remaining: Vec<_> = targets
+                .into_iter()
+                .filter_map(|target| {
+                    if target == index {
+                        None
+                    } else {
+                        Some(if target > index { target - 1 } else { target })
+                    }
+                })
+                .collect();
+            (!remaining.is_empty()).then_some(remaining)
+        });
         if let Some(tab) = self.tabs.get_mut(self.active) {
             tab.view.want_focus = true;
         }
         true
+    }
+
+    fn request_close_tabs(&mut self, index: usize, mode: CloseTabs) {
+        let targets = mode.targets(index, self.tabs.len());
+        if targets.is_empty() {
+            return;
+        }
+        if self.store.config.confirm_close
+            && targets
+                .iter()
+                .any(|&target| self.tabs[target].status.lock().unwrap().is_live())
+        {
+            self.confirm_close = Some(targets);
+        } else {
+            self.close_tabs(targets);
+        }
+    }
+
+    fn close_tabs(&mut self, mut targets: Vec<usize>) {
+        targets.sort_unstable();
+        targets.dedup();
+        for index in targets.into_iter().rev() {
+            // A tab with pending edits stays open while its editor asks the user.
+            self.close_tab(index);
+        }
     }
 }
 
@@ -1585,19 +1673,7 @@ impl App {
     }
 
     fn close_active_tab(&mut self) {
-        if self.tabs.is_empty() {
-            return;
-        }
-        let index = self.active;
-        let live = self
-            .tabs
-            .get(index)
-            .is_some_and(|tab| tab.status.lock().unwrap().is_live());
-        if live && self.store.config.confirm_close {
-            self.confirm_close = Some(index);
-            return;
-        }
-        self.close_tab(index);
+        self.request_close_tabs(self.active, CloseTabs::Current);
     }
 
     /// The tab strip shortcuts, kept separate so the tests can prove that a
@@ -2050,20 +2126,20 @@ impl App {
                                 let (response, close_button) =
                                     tab_button(ui, &label, dot, index == self.active, index);
                                 if close_button.clicked() {
-                                    close = Some(index);
+                                    close = Some((index, CloseTabs::Current));
                                 } else if response.clicked() {
                                     select = Some(index);
                                 }
                                 let menu = |ui: &mut Ui,
                                             rename: &mut Option<usize>,
-                                            close: &mut Option<usize>| {
+                                            close: &mut Option<(usize, CloseTabs)>| {
                                     if ui.button(t!("Rename tab")).clicked() {
                                         *rename = Some(index);
                                         ui.close();
                                     }
-                                    if ui.button(t!("Close tab\tCtrl+Shift+W")).clicked() {
-                                        *close = Some(index);
-                                        ui.close();
+                                    ui.separator();
+                                    if let Some(mode) = tab_close_menu(ui, index, self.tabs.len()) {
+                                        *close = Some((index, mode));
                                     }
                                 };
                                 // A right-click answers on either half of the tab.
@@ -2094,8 +2170,8 @@ impl App {
                 tab.session.name = format!("{} *", tab.session.name);
             }
         }
-        if let Some(index) = close {
-            self.close_tab(index);
+        if let Some((index, mode)) = close {
+            self.request_close_tabs(index, mode);
         }
     }
 
@@ -3263,34 +3339,46 @@ impl App {
     }
 
     fn confirm_close_ui(&mut self, ui: &mut Ui) {
-        let Some(index) = self.confirm_close else {
+        let Some(targets) = self.confirm_close.as_ref() else {
             return;
         };
+        let count = targets.len();
         let mut decision: Option<bool> = None;
         let mut open = true;
-        egui::Window::new(t!("Close this session?"))
-            .id(egui::Id::new("confirm-close"))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .show(ui.ctx(), |ui| {
-                ui.set_width(300.0);
+        egui::Window::new(if count == 1 {
+            t!("Close this session?")
+        } else {
+            t!("Close these sessions?")
+        })
+        .id(egui::Id::new("confirm-close"))
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.set_width(300.0);
+            if count == 1 {
                 ui.label(t!("The connection is still open. Close the tab anyway?"));
-                ui.add_space(10.0);
-                ui.horizontal(|ui| {
-                    if theme::danger(ui, t!("Close")).clicked() {
-                        decision = Some(true);
-                    }
-                    if ui.button(t!("Keep")).clicked() {
-                        decision = Some(false);
-                    }
-                });
+            } else {
+                ui.label(t!(
+                    "Close {0} tabs and disconnect their active connections?",
+                    count
+                ));
+            }
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if theme::danger(ui, t!("Close")).clicked() {
+                    decision = Some(true);
+                }
+                if ui.button(t!("Keep")).clicked() {
+                    decision = Some(false);
+                }
             });
+        });
         if let Some(yes) = decision {
-            self.confirm_close = None;
+            let targets = self.confirm_close.take().unwrap_or_default();
             if yes {
-                self.close_tab(index);
+                self.close_tabs(targets);
             }
         } else if !open {
             self.confirm_close = None;
@@ -3325,7 +3413,7 @@ impl App {
                 self.toggle_browser();
             }
             TerminalMenuAction::CloseTab => {
-                self.close_tab(index);
+                self.request_close_tabs(index, CloseTabs::Current);
             }
         }
     }
@@ -3499,6 +3587,234 @@ mod tests {
             dirty: false,
         };
         (app, dir)
+    }
+
+    fn tabs_for_closing(count: usize, active: usize) -> (super::App, tempfile::TempDir) {
+        use super::*;
+        let (mut app, dir) = test_app();
+        app.store.config.confirm_close = false;
+        for index in 0..count {
+            let mut session = app.store.config.new_session(Protocol::Ssh);
+            session.name = format!("tab{index}");
+            app.new_tab(session);
+        }
+        app.active = active;
+        (app, dir)
+    }
+
+    fn tab_names(app: &super::App) -> Vec<String> {
+        app.tabs
+            .iter()
+            .map(|tab| tab.session.name.clone())
+            .collect()
+    }
+
+    fn draw_tab_close_ui(
+        app: &mut super::App,
+        events: Vec<egui::Event>,
+        dialog: bool,
+    ) -> egui::FullOutput {
+        let ctx = app.ctx.clone().unwrap();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1000.0, 650.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                if dialog {
+                    app.confirm_close_ui(ui);
+                } else {
+                    app.tab_bar(ui);
+                }
+            },
+        );
+        output.textures_delta.clear();
+        output
+    }
+
+    fn label_center(output: &egui::FullOutput, labels: &[&str]) -> egui::Pos2 {
+        output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if labels.contains(&text.galley.text()) => {
+                    Some(text.pos + text.galley.size() / 2.0)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{labels:?} was not rendered"))
+    }
+
+    #[test]
+    fn tab_close_menu_actions_use_the_right_clicked_tab_and_close_backends() {
+        use super::*;
+        use crate::ssh::client::{TermInput, TerminalHandle};
+        for (label, expected, closed) in [
+            (
+                ["Close current", "关闭当前"],
+                vec!["tab0", "tab1", "tab3", "tab4"],
+                vec![2],
+            ),
+            (["Close others", "关闭其它"], vec!["tab2"], vec![0, 1, 3, 4]),
+            (
+                ["Close to the left", "关闭左边"],
+                vec!["tab2", "tab3", "tab4"],
+                vec![0, 1],
+            ),
+            (
+                ["Close to the right", "关闭右边"],
+                vec!["tab0", "tab1", "tab2"],
+                vec![3, 4],
+            ),
+        ] {
+            let (mut app, _dir) = tabs_for_closing(5, 4);
+            let mut inputs = Vec::new();
+            for tab in &mut app.tabs {
+                let (backend, input) = TerminalHandle::test_channel();
+                *tab.backend.lock().unwrap() = Some(Backend::Ssh(backend));
+                inputs.push(input);
+            }
+            let mut output = draw_tab_close_ui(&mut app, vec![], false);
+            for _ in 0..3 {
+                output = draw_tab_close_ui(&mut app, vec![], false);
+            }
+            let tab_label = format!("{} tab2", Protocol::Ssh.icon());
+            let pos = label_center(&output, &[&tab_label]);
+            draw_tab_close_ui(
+                &mut app,
+                menu_click(pos, egui::PointerButton::Secondary),
+                false,
+            );
+            let output = draw_tab_close_ui(&mut app, vec![], false);
+            let pos = label_center(&output, &label);
+            draw_tab_close_ui(
+                &mut app,
+                menu_click(pos, egui::PointerButton::Primary),
+                false,
+            );
+            assert_eq!(tab_names(&app), expected, "{label:?} closed the wrong tabs");
+            for (index, input) in inputs.iter_mut().enumerate() {
+                assert_eq!(
+                    matches!(input.try_recv(), Ok(TermInput::Eof)),
+                    closed.contains(&index)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn closing_tabs_preserves_the_active_session_when_it_survives() {
+        use super::*;
+        for mode in [
+            CloseTabs::Current,
+            CloseTabs::Others,
+            CloseTabs::Left,
+            CloseTabs::Right,
+        ] {
+            for index in 0..5 {
+                for active in 0..5 {
+                    let (mut app, _dir) = tabs_for_closing(5, active);
+                    let identity = app.tabs[active].emu.clone();
+                    let survivors: Vec<_> = (0..5)
+                        .filter(|&tab| match mode {
+                            CloseTabs::Current => tab != index,
+                            CloseTabs::Others => tab == index,
+                            CloseTabs::Left => tab >= index,
+                            CloseTabs::Right => tab <= index,
+                        })
+                        .collect();
+                    app.request_close_tabs(index, mode);
+                    let expected: Vec<_> =
+                        survivors.iter().map(|tab| format!("tab{tab}")).collect();
+                    assert_eq!(
+                        tab_names(&app),
+                        expected,
+                        "{mode:?}, target {index}, active {active}"
+                    );
+                    assert!(app.active < app.tabs.len());
+                    if survivors.contains(&active) {
+                        assert!(
+                            Arc::ptr_eq(&identity, &app.tabs[app.active].emu),
+                            "closing a background tab switched the active session"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn batch_tab_close_confirmation_can_keep_or_close_the_whole_group() {
+        use super::*;
+        let (mut app, _dir) = tabs_for_closing(5, 2);
+        app.store.config.confirm_close = true;
+        app.request_close_tabs(2, CloseTabs::Others);
+        assert_eq!(app.confirm_close, Some(vec![4, 3, 1, 0]));
+        assert_eq!(app.tabs.len(), 5);
+        let mut output = draw_tab_close_ui(&mut app, vec![], true);
+        for _ in 0..3 {
+            output = draw_tab_close_ui(&mut app, vec![], true);
+        }
+        let pos = label_center(&output, &["Keep", "保留"]);
+        draw_tab_close_ui(
+            &mut app,
+            menu_click(pos, egui::PointerButton::Primary),
+            true,
+        );
+        assert!(app.confirm_close.is_none());
+        assert_eq!(app.tabs.len(), 5);
+        app.request_close_tabs(2, CloseTabs::Others);
+        let mut output = draw_tab_close_ui(&mut app, vec![], true);
+        for _ in 0..3 {
+            output = draw_tab_close_ui(&mut app, vec![], true);
+        }
+        let pos = label_center(&output, &["Close", "关闭"]);
+        draw_tab_close_ui(
+            &mut app,
+            menu_click(pos, egui::PointerButton::Primary),
+            true,
+        );
+        assert!(app.confirm_close.is_none());
+        assert_eq!(tab_names(&app), ["tab2"]);
+        assert_eq!(app.active, 0);
+    }
+
+    #[test]
+    fn pending_tab_close_confirmation_tracks_indices_after_another_close() {
+        use super::*;
+        let (mut app, _dir) = tabs_for_closing(5, 1);
+        app.store.config.confirm_close = true;
+        app.request_close_tabs(1, CloseTabs::Right);
+        assert_eq!(app.confirm_close, Some(vec![4, 3, 2]));
+        assert!(app.close_tab(0));
+        assert_eq!(app.confirm_close, Some(vec![3, 2, 1]));
+        let targets = app.confirm_close.take().unwrap();
+        app.close_tabs(targets);
+        assert_eq!(tab_names(&app), ["tab1"]);
+        assert_eq!(app.active, 0);
+    }
+
+    #[test]
+    fn tab_closing_handles_empty_ranges_invalid_indices_and_last_tab() {
+        use super::*;
+        let (mut app, _dir) = tabs_for_closing(1, 0);
+        for mode in [CloseTabs::Others, CloseTabs::Left, CloseTabs::Right] {
+            app.request_close_tabs(0, mode);
+            assert_eq!(app.tabs.len(), 1);
+            assert!(app.confirm_close.is_none());
+        }
+        assert!(!app.close_tab(usize::MAX));
+        app.request_close_tabs(usize::MAX, CloseTabs::Others);
+        assert_eq!(app.tabs.len(), 1);
+        app.close_active_tab();
+        assert!(app.tabs.is_empty());
+        assert_eq!(app.active, 0);
+        app.close_active_tab();
+        assert!(app.tabs.is_empty());
     }
 
     #[test]

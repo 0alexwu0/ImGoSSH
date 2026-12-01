@@ -256,6 +256,10 @@ fn zh(key: &'static str) -> &'static str {
         "Reopen" => "重新打开",
         "Reconnect\tCtrl+Shift+R" => "重新连接\tCtrl+Shift+R",
         "Close tab" => "关闭标签页",
+        "Close current" => "关闭当前",
+        "Close others" => "关闭其它",
+        "Close to the left" => "关闭左边",
+        "Close to the right" => "关闭右边",
         "Rename tab" => "重命名标签页",
         "Copy\tCtrl+Shift+C" => "复制\tCtrl+Shift+C",
         "Paste\tCtrl+Shift+V" => "粘贴\tCtrl+Shift+V",
@@ -326,12 +330,16 @@ fn zh(key: &'static str) -> &'static str {
         "Wrong passphrase." => "口令错误。",
         "Access denied, try again." => "验证失败，请重试。",
         "Close this session?" => "关闭此会话？",
+        "Close these sessions?" => "关闭这些会话？",
+        "Close {0} tabs and disconnect their active connections?" => "关闭 {0} 个标签页并断开其中仍在运行的连接？",
         "The connection is still open. Close the tab anyway?" =>
             "连接仍处于打开状态，确定要关闭标签页吗？",
 
         // --- browser ------------------------------------------------------
         "Edit text" => "文本编辑",
         "Text editor" => "文本编辑器",
+        "Markdown source" => "Markdown 源码",
+        "Live preview" => "实时预览",
         "Save" => "保存",
         "Save and upload (Ctrl+S)" => "保存并上传（Ctrl+S）",
         "Saving and uploading…" => "正在保存并上传…",

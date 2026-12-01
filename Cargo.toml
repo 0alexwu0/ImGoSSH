@@ -1,6 +1,6 @@
 [package]
 name = "imgossh"
-version = "0.3.6"
+version = "0.3.7"
 edition = "2021"
 description = "An SSH / SFTP / SCP workstation written in Rust"
 authors = ["Alex.Wu"]
@@ -31,6 +31,7 @@ path = "src/bin/igsftp.rs"
 eframe = "0.36"
 egui = "0.36"
 egui_extras = "0.36"
+egui_commonmark = { version = "0.25", default-features = false, features = ["pulldown_cmark"] }
 
 russh = { version = "0.64", default-features = false, features = ["flate2", "ring", "rsa"] }
 russh-sftp = "3.0"

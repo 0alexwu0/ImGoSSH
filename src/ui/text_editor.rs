@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use anyhow::{bail, Context, Result};
 use egui::{Context as EguiContext, Id};
+use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use russh_sftp::client::SftpSession;
 use tempfile::TempDir;
 use tokio::io::AsyncWriteExt;
@@ -14,6 +15,98 @@ use crate::ssh::sftp;
 use crate::t;
 
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
+
+fn is_markdown(path: &str) -> bool {
+    path.rsplit('/').next().is_some_and(|name| {
+        name.rsplit_once('.')
+            .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("md"))
+    })
+}
+
+/// Both panes have fixed bounds and independent scroll positions. Render the
+/// source first so the preview sees changes from the current input frame.
+fn document_ui(
+    ui: &mut egui::Ui,
+    id: Id,
+    text: &mut String,
+    focus: &mut bool,
+    editable: bool,
+    preview: Option<&mut CommonMarkCache>,
+) -> bool {
+    let Some(cache) = preview else {
+        return source_ui(ui, id, text, focus, editable);
+    };
+    let rect = ui.available_rect_before_wrap();
+    let middle = rect.center().x;
+    let gap = ui.spacing().item_spacing.x;
+    let left = egui::Rect::from_min_max(rect.min, egui::pos2(middle - gap, rect.max.y));
+    let right = egui::Rect::from_min_max(egui::pos2(middle + gap, rect.min.y), rect.max);
+    let layout = egui::Layout::top_down(egui::Align::Min);
+    let save = crate::ui::fill_rect(ui, left, layout, |ui| {
+        ui.set_clip_rect(ui.clip_rect().intersect(left));
+        ui.strong(t!("Markdown source"));
+        ui.separator();
+        source_ui(ui, id, text, focus, editable)
+    });
+    ui.painter().vline(
+        middle,
+        rect.y_range(),
+        egui::Stroke::new(1.0, crate::ui::theme::border(ui)),
+    );
+    crate::ui::fill_rect(ui, right, layout, |ui| {
+        ui.set_clip_rect(ui.clip_rect().intersect(right));
+        ui.strong(t!("Live preview"));
+        ui.separator();
+        let width = ui.available_width();
+        egui::ScrollArea::both()
+            .id_salt(id.with("preview-scroll"))
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                // Paragraphs wrap to the pane; wide code blocks and tables can
+                // still extend into the horizontal scroll area.
+                ui.set_max_width(width);
+                CommonMarkViewer::new()
+                    .explicit_image_uri_scheme(true)
+                    .show(ui, cache, text);
+            });
+    });
+    save
+}
+
+fn source_ui(
+    ui: &mut egui::Ui,
+    id: Id,
+    text: &mut String,
+    focus: &mut bool,
+    editable: bool,
+) -> bool {
+    let editor_size = ui.available_size();
+    let mut save = false;
+    ui.add_enabled_ui(editable, |ui| {
+        egui::ScrollArea::vertical()
+            .id_salt(id.with("scroll"))
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let response = ui.add_sized(
+                    editor_size,
+                    egui::TextEdit::multiline(text)
+                        .id(id.with("text"))
+                        .font(egui::TextStyle::Monospace)
+                        .code_editor()
+                        .desired_width(f32::INFINITY),
+                );
+                if *focus && editable {
+                    response.request_focus();
+                    *focus = false;
+                }
+                save = response.has_focus()
+                    && ui.input_mut(|input| {
+                        input.consume_key(egui::Modifiers::COMMAND, egui::Key::S)
+                    });
+            });
+    });
+    save
+}
 
 struct Document {
     cache: Arc<TempDir>,
@@ -111,6 +204,7 @@ pub(super) struct TextEditor {
     conn: Connection,
     id: Id,
     document: Option<Document>,
+    preview: Option<CommonMarkCache>,
     loading: bool,
     saving: bool,
     close_after_save: bool,
@@ -141,11 +235,13 @@ impl TextEditor {
             ctx.request_repaint();
         });
         let id = Id::new(("sftp-text-editor", download_task.id()));
+        let preview = is_markdown(&path).then(CommonMarkCache::default);
         Self {
             path,
             conn,
             id,
             document: None,
+            preview,
             loading: true,
             saving: false,
             close_after_save: false,
@@ -267,8 +363,16 @@ impl TextEditor {
             .open(&mut open)
             .collapsible(false)
             .resizable(true)
-            .default_size([800.0, 560.0])
-            .min_size([360.0, 240.0])
+            .default_size(if self.preview.is_some() {
+                [1100.0, 640.0]
+            } else {
+                [800.0, 560.0]
+            })
+            .min_size(if self.preview.is_some() {
+                [600.0, 300.0]
+            } else {
+                [360.0, 240.0]
+            })
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     save = ui
@@ -318,33 +422,14 @@ impl TextEditor {
                 }
                 ui.separator();
                 if let Some(doc) = &mut self.document {
-                    let editor_size = ui.available_size().max(egui::vec2(300.0, 160.0));
-                    ui.add_enabled_ui(!self.saving && !self.confirm_close, |ui| {
-                        egui::ScrollArea::vertical()
-                            .id_salt(self.id.with("scroll"))
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
-                                let response = ui.add_sized(
-                                    editor_size,
-                                    egui::TextEdit::multiline(&mut doc.text)
-                                        .id(self.id.with("text"))
-                                        .font(egui::TextStyle::Monospace)
-                                        .code_editor()
-                                        .desired_width(f32::INFINITY),
-                                );
-                                if self.focus {
-                                    response.request_focus();
-                                    self.focus = false;
-                                }
-                                if response.has_focus()
-                                    && ui.input_mut(|input| {
-                                        input.consume_key(egui::Modifiers::COMMAND, egui::Key::S)
-                                    })
-                                {
-                                    save = true;
-                                }
-                            });
-                    });
+                    save |= document_ui(
+                        ui,
+                        self.id,
+                        &mut doc.text,
+                        &mut self.focus,
+                        !self.saving && !self.confirm_close,
+                        self.preview.as_mut(),
+                    );
                 } else {
                     ui.monospace(&self.path);
                 }
@@ -414,6 +499,213 @@ mod tests {
         })
         .await
         .expect("editor operation timed out");
+    }
+
+    fn paint_document(
+        ctx: &EguiContext,
+        text: &mut String,
+        preview: Option<&mut CommonMarkCache>,
+        size: egui::Vec2,
+        events: Vec<egui::Event>,
+    ) -> Vec<egui::epaint::ClippedShape> {
+        let mut preview = preview;
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                events,
+                ..Default::default()
+            },
+            |root| {
+                egui::CentralPanel::default().show(root, |ui| {
+                    document_ui(
+                        ui,
+                        Id::new("preview-test"),
+                        text,
+                        &mut true,
+                        true,
+                        preview.as_deref_mut(),
+                    );
+                });
+            },
+        );
+        output.textures_delta.clear();
+        output.platform_output.commands.clear();
+        output.shapes
+    }
+
+    fn text_bounds(shapes: &[egui::epaint::ClippedShape], text: &str) -> egui::Rect {
+        shapes
+            .iter()
+            .filter_map(|shape| {
+                let egui::Shape::Text(painted) = &shape.shape else {
+                    return None;
+                };
+                (painted.galley.job.text.trim() == text).then(|| {
+                    egui::Rect::from_min_size(
+                        painted.pos + painted.galley.rect.min.to_vec2(),
+                        painted.galley.rect.size(),
+                    )
+                    .intersect(shape.clip_rect)
+                })
+            })
+            .fold(egui::Rect::NOTHING, egui::Rect::union)
+    }
+
+    #[test]
+    fn markdown_preview_renders_next_to_source_and_updates_while_typing() {
+        for dark in [true, false] {
+            for width in [600.0, 1100.0] {
+                let ctx = EguiContext::default();
+                ctx.set_visuals(if dark {
+                    egui::Visuals::dark()
+                } else {
+                    egui::Visuals::light()
+                });
+                let mut cache = CommonMarkCache::default();
+                let mut text = "# Before".to_owned();
+                let size = egui::vec2(width, 600.0);
+                // Let the two scroll areas settle and give the source the caret.
+                for _ in 0..3 {
+                    paint_document(&ctx, &mut text, Some(&mut cache), size, vec![]);
+                }
+                let shapes = paint_document(
+                    &ctx,
+                    &mut text,
+                    Some(&mut cache),
+                    size,
+                    vec![egui::Event::Text(" after".into())],
+                );
+                assert_eq!(text, "# Before after");
+                let source = text_bounds(&shapes, "# Before after");
+                let preview = text_bounds(&shapes, "Before after");
+                assert!(source.is_positive(), "source is missing");
+                assert!(
+                    preview.is_positive(),
+                    "preview did not update in the input frame"
+                );
+                assert!(
+                    source.max.x < width / 2.0,
+                    "source spilled into preview: {source:?}"
+                );
+                assert!(
+                    preview.min.x > width / 2.0,
+                    "preview is not on the right: {preview:?}"
+                );
+                assert!(
+                    preview.max.x <= width,
+                    "preview escaped its pane: {preview:?}"
+                );
+                assert!(
+                    preview.height() > source.height(),
+                    "heading should be rendered as a heading"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn markdown_preview_formats_lists_quotes_code_links_and_tables() {
+        let ctx = EguiContext::default();
+        let mut cache = CommonMarkCache::default();
+        let mut text = "# Heading\n\n**bold words** and *emphasis*\n\n- list entry\n\n> quoted\n\n```rust\nlet value = 42;\n```\n\n| Key | Value |\n| --- | --- |\n| alpha | beta |\n\n[link label](https://example.com)".to_owned();
+        let mut shapes = Vec::new();
+        for _ in 0..3 {
+            shapes = paint_document(
+                &ctx,
+                &mut text,
+                Some(&mut cache),
+                egui::vec2(1100.0, 800.0),
+                vec![],
+            );
+        }
+        for label in [
+            "Heading",
+            "list entry",
+            "quoted",
+            "let value = 42;",
+            "Key",
+            "Value",
+            "alpha",
+            "beta",
+            "link label",
+        ] {
+            let bounds = text_bounds(&shapes, label);
+            assert!(
+                bounds.is_positive() && bounds.min.x > 550.0,
+                "missing formatted {label}: {bounds:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn plain_text_remains_a_single_editor() {
+        let ctx = EguiContext::default();
+        let mut text = "# ordinary text".to_owned();
+        let mut shapes = Vec::new();
+        for _ in 0..3 {
+            shapes = paint_document(&ctx, &mut text, None, egui::vec2(800.0, 600.0), vec![]);
+        }
+        assert!(text_bounds(&shapes, "# ordinary text").is_positive());
+        assert!(!text_bounds(&shapes, "ordinary text").is_positive());
+    }
+
+    #[tokio::test]
+    async fn markdown_split_editor_still_saves_uploads_and_cleans_up() {
+        let root = tempfile::tempdir().unwrap();
+        let remote = root.path().join("README.MD");
+        std::fs::write(&remote, "# Before\n").unwrap();
+        let (_service, conn) = connect(root.path(), true).await;
+        let ctx = EguiContext::default();
+        let mut editor = TextEditor::open(conn.clone(), "/README.MD".into(), &ctx);
+        settle(&mut editor).await;
+        assert!(editor.preview.is_some());
+        editor.document.as_mut().unwrap().text = "# After\n\n**saved**\n".to_owned();
+        let cache = editor.document.as_ref().unwrap().cache.path().to_owned();
+        for _ in 0..3 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1200.0, 800.0),
+                    )),
+                    ..Default::default()
+                },
+                |_| {
+                    editor.ui(&ctx);
+                },
+            );
+            output.textures_delta.clear();
+            output.platform_output.commands.clear();
+        }
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key: egui::Key::S,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::COMMAND,
+                }],
+                ..Default::default()
+            },
+            |_| {
+                editor.ui(&ctx);
+            },
+        );
+        output.textures_delta.clear();
+        output.platform_output.commands.clear();
+        assert!(editor.saving, "Ctrl+S should also work in the split editor");
+        editor.request_close();
+        settle(&mut editor).await;
+        assert!(editor.error.is_none(), "{:?}", editor.error);
+        assert!(editor.closed);
+        assert_eq!(
+            std::fs::read_to_string(&remote).unwrap(),
+            "# After\n\n**saved**\n"
+        );
+        drop(editor);
+        assert!(!cache.exists());
+        conn.close().await;
     }
 
     #[tokio::test]

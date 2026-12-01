@@ -56,14 +56,14 @@ SFTP 可以作为独立标签页打开，也可以停靠在终端右侧。双栏
 
 ## 下载
 
-最新版本：[v0.3.6](https://github.com/0alexwu0/ImGoSSH/releases/tag/v0.3.6)
+最新版本：[v0.3.7](https://github.com/0alexwu0/ImGoSSH/releases/tag/v0.3.7)
 
 | 平台 | 安装包 | 运行方式 |
 | --- | --- | --- |
-| Windows x86-64 | [ZIP](https://github.com/0alexwu0/ImGoSSH/releases/download/v0.3.6/ImGoSSH-0.3.6-windows-x64.zip) | 解压后运行 `imgossh.exe` |
-| Linux x86-64 | [tar.gz](https://github.com/0alexwu0/ImGoSSH/releases/download/v0.3.6/ImGoSSH-0.3.6-linux-x86_64.tar.gz) | 解压后执行 `./imgossh` |
-| macOS Apple Silicon | [ZIP](https://github.com/0alexwu0/ImGoSSH/releases/download/v0.3.6/ImGoSSH-0.3.6-macos-aarch64.zip) | 解压后执行 `./imgossh` |
-| macOS Intel | [ZIP](https://github.com/0alexwu0/ImGoSSH/releases/download/v0.3.6/ImGoSSH-0.3.6-macos-x86_64.zip) | 解压后执行 `./imgossh` |
+| Windows x86-64 | [ZIP](https://github.com/0alexwu0/ImGoSSH/releases/download/v0.3.7/ImGoSSH-0.3.7-windows-x64.zip) | 解压后运行 `imgossh.exe` |
+| Linux x86-64 | [tar.gz](https://github.com/0alexwu0/ImGoSSH/releases/download/v0.3.7/ImGoSSH-0.3.7-linux-x86_64.tar.gz) | 解压后执行 `./imgossh` |
+| macOS Apple Silicon | [ZIP](https://github.com/0alexwu0/ImGoSSH/releases/download/v0.3.7/ImGoSSH-0.3.7-macos-aarch64.zip) | 解压后执行 `./imgossh` |
+| macOS Intel | [ZIP](https://github.com/0alexwu0/ImGoSSH/releases/download/v0.3.7/ImGoSSH-0.3.7-macos-x86_64.zip) | 解压后执行 `./imgossh` |
 
 每个压缩包都包含图形客户端、`igssh`、`igscp`、`igsftp`、`LICENSE`、`README.md`、使用文档、JumpServer 连接器和反向工作区辅助脚本。Release 页面同时提供 SHA-256 校验值。
 
@@ -72,6 +72,14 @@ Linux 版本面向 glibc 2.35 及以上环境。macOS 版本目前没有开发�
 ```bash
 xattr -dr com.apple.quarantine <解压目录>
 ```
+
+## v0.3.7 更新
+
+- 编辑 `.md` 文件时自动显示左侧源码、右侧实时 Markdown 预览，两个区域可独立滚动，支持标题、列表、引用、代码块、链接和表格等常见语法。
+- 标签页右键菜单新增「关闭当前、关闭其它、关闭左边、关闭右边」，以右击的标签页为基准；没有可关闭标签时对应选项置灰。
+- 批量关闭遵守会话关闭确认设置，并保留未保存文件的处理提示；关闭后台标签时保持仍然存在的活动会话选中。
+
+详细说明见 [v0.3.7 发布说明](docs/release-0.3.7.md)。
 
 ## v0.3.6 更新
 
@@ -172,6 +180,7 @@ Windows 下已有 ImGoSSH 接收窗口时，JumpServer 连接会在该窗口中�
 - 保存 SSH、SFTP、SCP 和本地终端会话。
 - 用文件夹组织会话，支持搜索、重命名、删除和右键操作。
 - 多标签终端，支持远程 shell、本地 PTY / Windows ConPTY、窗口标题、响铃、滚动回看和鼠标上报。
+- 标签页右键菜单支持关闭当前、关闭其它、关闭左边和关闭右边；批量关闭遵守会话关闭确认设置，并提示处理未保存的文件修改。
 - 鼠标拖动选中文字时实时显示选区，支持反向拖选和跨行选择。
 - 终端右键菜单在窗口边缘自动调整位置，不会被底部或右侧裁切。
 - 支持 16 色、256 色、24 位真彩色、VT/ANSI 查询、OSC 颜色设置和 DEC 特殊图形字符集。
@@ -183,6 +192,7 @@ Windows 下已有 ImGoSSH 接收窗口时，JumpServer 连接会在该窗口中�
 - 浏览目录、前进后退、返回上级、刷新、新建目录、重命名、删除和属性查看。
 - 文件上传、下载、另存为和拖放操作。
 - 右击远程文件选择「文本编辑」，在内置编辑器中修改并保存上传到原路径；支持 `Ctrl+S`（macOS 为 `Cmd+S`）。
+- 编辑 `.md` 文件时自动显示左侧源码、右侧实时 Markdown 预览，两个区域可独立滚动；支持标题、列表、引用、代码块和表格等常见语法。
 - 编辑器关闭后自动删除临时缓存；未保存时提示处理，上传失败时保留内容供重试。支持最大 8 MiB 的 UTF-8 文本及 BOM、LF / CRLF 换行格式。
 - 上传文件夹时递归保留目录结构；文件夹中的每个文件单独显示大小、速率、状态和进度。
 - 空目录、空文件和嵌套目录都会保留；传输可以单独取消，进度列表支持滚动查看。
