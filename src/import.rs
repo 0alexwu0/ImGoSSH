@@ -15,7 +15,9 @@ use crate::{
     t,
 };
 
+mod discovery;
 mod finalshell;
+pub use discovery::{discover, load_locations, Location};
 #[cfg(test)]
 mod tests;
 

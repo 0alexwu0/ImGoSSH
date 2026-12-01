@@ -5,20 +5,37 @@ use std::{
 
 use crate::{
     config::Store,
-    import::{self, Report, Source},
+    import::{self, Location, Report, Source},
     t,
 };
 use egui::Context;
 
+mod view;
+
+enum Finished {
+    Found(Vec<Location>),
+    Loaded(Report),
+}
+
+struct FoundLocation {
+    location: Location,
+    selected: bool,
+}
+
 #[derive(Default)]
 pub(super) struct ImportDialog {
     source: Source,
-    paths: Vec<PathBuf>,
-    worker: Option<Receiver<anyhow::Result<Report>>>,
+    searched: bool,
+    found: Vec<FoundLocation>,
+    paths: Vec<String>,
+    worker: Option<Receiver<anyhow::Result<Finished>>>,
+    searching: bool,
     report: Option<Report>,
     passwords: bool,
     notice: Option<String>,
     error: Option<String>,
+    filter: String,
+    details: Option<usize>,
 }
 
 pub(super) enum Action {
@@ -29,109 +46,28 @@ pub(super) enum Action {
 
 impl ImportDialog {
     pub fn show(&mut self, ctx: &Context, store: &mut Store) -> Action {
-        if let Some(worker) = &self.worker {
-            match worker.try_recv() {
-                Ok(result) => {
-                    self.worker = None;
-                    match result {
-                        Ok(mut report) => {
-                            report.mark_duplicates(&store.sessions);
-                            self.passwords = store.config.store_passwords;
-                            self.report = Some(report);
-                        }
-                        Err(error) => self.error = Some(format!("{error:#}")),
-                    }
-                }
-                Err(TryRecvError::Disconnected) => {
-                    self.worker = None;
-                    self.error = Some(t!("Import worker stopped unexpectedly.").into());
-                }
-                Err(TryRecvError::Empty) => {
-                    ctx.request_repaint_after(std::time::Duration::from_millis(100));
-                }
-            }
+        if !self.searched {
+            self.search(ctx, None);
         }
-        let response = egui::Modal::new(egui::Id::new("session-import")).show(ctx, |ui| {
-            ui.set_width((ctx.content_rect().width() - 64.0).clamp(300.0, 760.0));
-            ui.heading(t!("Import SSH sessions"));
-            egui::ScrollArea::vertical()
-                .id_salt("import-body")
-                .max_height((ctx.content_rect().height() - 120.0).max(120.0))
-                .show(ui, |ui| {
-            let busy = self.worker.is_some();
-            let old_source = self.source;
-            ui.add_enabled_ui(!busy, |ui| {
-                egui::ComboBox::from_id_salt("import-source").selected_text(self.source.label()).show_ui(ui, |ui| {
-                    for source in Source::ALL { ui.selectable_value(&mut self.source, source, source.label()); }
-                });
-                if old_source != self.source {
-                    self.report = None; self.paths.clear(); self.notice = None; self.error = None;
-                }
-                ui.label(self.source.hint());
-                ui.horizontal(|ui| {
-                    if ui.button(t!("Select files...")).clicked() {
-                        if let Some(paths) = rfd::FileDialog::new().set_title(t!("Import SSH sessions")).pick_files() {
-                            self.start(ctx, paths);
-                        }
-                    }
-                    if ui.button(t!("Select directory...")).clicked() {
-                        if let Some(path) = rfd::FileDialog::new().set_title(t!("Import SSH sessions")).pick_folder() {
-                            self.start(ctx, vec![path]);
-                        }
-                    }
-                });
+        self.poll(ctx, store);
+        let rect = ctx.content_rect();
+        let frame = egui::Frame::popup(&ctx.global_style())
+            .inner_margin(18)
+            .corner_radius(14);
+        let response = egui::Modal::new(egui::Id::new("session-import"))
+            .frame(frame)
+            .show(ctx, |ui| {
+                ui.set_width((rect.width() - 80.0).clamp(280.0, 1120.0));
+                ui.set_height((rect.height() - 80.0).clamp(280.0, 900.0));
+                self.header(ui);
+                ui.add_space(12.0);
+                let height = (ui.available_height() - 60.0).max(90.0);
+                self.workspace(ui, ctx, store, height);
+                ui.add_space(10.0);
+                crate::ui::theme::hairline(ui);
+                ui.add_space(6.0);
+                self.footer(ui, ctx, store)
             });
-            for path in &self.paths { ui.label(path.display().to_string()); }
-            if busy { ui.horizontal(|ui| { ui.spinner(); ui.label(t!("Reading configurations...")); }); }
-            if let Some(report) = &mut self.report {
-                report.refresh_duplicates(&store.sessions);
-                ui.separator();
-                ui.label(t!("Found {0} connections; skipped {1} invalid or unsupported entries.", report.candidates.len(), report.skipped));
-                if report.candidates.is_empty() { ui.label(t!("No SSH connections found. Check the source format and selected path.")); }
-                ui.horizontal(|ui| {
-                    if ui.button(t!("Select all")).clicked() { report.mark_duplicates(&store.sessions); }
-                    if ui.button(t!("Select none")).clicked() { for c in &mut report.candidates { c.selected = false; } }
-                });
-                egui::ScrollArea::vertical().id_salt("import-preview")
-                    .max_height((ctx.content_rect().height() * 0.35).max(80.0)).show(ui, |ui| {
-                    for (i, c) in report.candidates.iter_mut().enumerate() {
-                        ui.push_id(i, |ui| {
-                            let duplicate = c.duplicate;
-                            if duplicate { c.selected = false; }
-                            ui.add_enabled(!duplicate, egui::Checkbox::new(&mut c.selected,
-                                format!("{} — {}", c.session.name, c.session.target())));
-                            if duplicate { ui.label(t!("Duplicate connection; skipped.")); }
-                            if !c.session.folder.is_empty() { ui.small(t!("Folder: {0}", c.session.folder)); }
-                            for warning in &c.warnings { ui.colored_label(ui.visuals().warn_fg_color, warning); }
-                        });
-                    }
-                    for warning in &report.warnings { ui.colored_label(ui.visuals().warn_fg_color, warning); }
-                });
-                if self.source == Source::FinalShell {
-                    ui.add_enabled(store.config.store_passwords, egui::Checkbox::new(&mut self.passwords, t!("Import supported FinalShell passwords")));
-                    if !store.config.store_passwords { ui.label(t!("Password saving is disabled in settings; imported passwords will be omitted.")); }
-                }
-                ui.label(t!("Existing sessions are kept. Duplicate host, port and user combinations are skipped. Check key paths and advanced settings before connecting."));
-                if !store.sessions_writable() { ui.colored_label(ui.visuals().warn_fg_color, t!("Unlock saved sessions or resolve the storage error before importing.")); }
-                let count = report.candidates.iter().filter(|c| c.selected).count();
-                if ui.add_enabled(count > 0 && store.sessions_writable(), egui::Button::new(t!("Import selected ({0})", count))).clicked() {
-                    if store.session_encryption_undecided() { return Action::ChooseEncryption; }
-                    match report.apply(store, self.passwords) {
-                        Ok(count) => {
-                            self.notice = Some(t!("Imported {0} connections.", count));
-                            self.error = None;
-                            self.report = None;
-                        }
-                        Err(error) => self.error = Some(format!("{error:#}")),
-                    }
-                }
-            }
-            if let Some(notice) = &self.notice { ui.label(notice); }
-            if let Some(error) = &self.error { ui.colored_label(ui.visuals().error_fg_color, error); }
-            if ui.button(t!("Close")).clicked() { return Action::Close; }
-            Action::Keep
-                }).inner
-        });
         if response.should_close() {
             Action::Close
         } else {
@@ -139,18 +75,228 @@ impl ImportDialog {
         }
     }
 
-    fn start(&mut self, ctx: &Context, paths: Vec<PathBuf>) {
-        self.paths = paths.clone();
+    fn poll(&mut self, ctx: &Context, store: &Store) {
+        let Some(worker) = &self.worker else {
+            return;
+        };
+        match worker.try_recv() {
+            Ok(result) => {
+                self.worker = None;
+                self.searching = false;
+                match result {
+                    Ok(Finished::Found(locations)) => {
+                        self.found = locations
+                            .into_iter()
+                            .map(|location| FoundLocation {
+                                location,
+                                selected: true,
+                            })
+                            .collect();
+                    }
+                    Ok(Finished::Loaded(mut report)) => {
+                        report.mark_duplicates(&store.sessions);
+                        self.passwords = store.config.store_passwords;
+                        self.report = Some(report);
+                    }
+                    Err(error) => self.error = Some(format!("{error:#}")),
+                }
+            }
+            Err(TryRecvError::Disconnected) => {
+                self.worker = None;
+                self.searching = false;
+                self.error = Some(t!("Import worker stopped unexpectedly.").into());
+            }
+            Err(TryRecvError::Empty) => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(100))
+            }
+        }
+    }
+
+    fn search(&mut self, ctx: &Context, root: Option<PathBuf>) {
+        self.searched = true;
+        self.found.clear();
+        self.reset();
+        self.searching = true;
+        let source = self.source;
+        self.run(ctx, move || {
+            Ok(Finished::Found(import::discover(source, root.as_deref())))
+        });
+    }
+
+    fn start(&mut self, ctx: &Context, locations: Vec<Location>) {
+        self.reset();
+        // Manual selections must also be available when returning from the
+        // preview, alongside automatically discovered locations.
+        for found in &mut self.found {
+            found.selected = locations.contains(&found.location);
+        }
+        for location in &locations {
+            if !self.found.iter().any(|found| &found.location == location) {
+                self.found.push(FoundLocation {
+                    location: location.clone(),
+                    selected: true,
+                });
+            }
+        }
+        self.paths = locations.iter().map(Location::label).collect();
+        self.searching = false;
+        let source = self.source;
+        self.run(ctx, move || {
+            import::load_locations(source, &locations).map(Finished::Loaded)
+        });
+    }
+
+    fn reset(&mut self) {
+        self.paths.clear();
         self.report = None;
         self.notice = None;
         self.error = None;
-        let source = self.source;
+        self.filter.clear();
+        self.details = None;
+    }
+
+    fn run(
+        &mut self,
+        ctx: &Context,
+        job: impl FnOnce() -> anyhow::Result<Finished> + Send + 'static,
+    ) {
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(import::load(source, &paths));
+            let _ = tx.send(job());
             ctx.request_repaint();
         });
         self.worker = Some(rx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        config::{Protocol, Session},
+        import::Candidate,
+    };
+
+    #[test]
+    fn tall_import_dialog_keeps_actions_visible_with_long_previews() {
+        for size in [
+            egui::vec2(760.0, 420.0),
+            egui::vec2(1100.0, 700.0),
+            egui::vec2(1440.0, 1000.0),
+        ] {
+            for candidate_count in [0, 40] {
+                let dir = tempfile::tempdir().unwrap();
+                let mut store = Store::load_from(dir.path(), false);
+                let ctx = Context::default();
+                let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+                let candidates = (0..candidate_count)
+                    .map(|i| Candidate {
+                        session: Session {
+                            name: format!("Server {i}"),
+                            host: format!("server-{i}.example.com"),
+                            ..Session::new(Protocol::Ssh)
+                        },
+                        selected: true,
+                        duplicate: false,
+                        warnings: vec![
+                        "Check the private key and advanced settings before connecting."
+                            .into();
+                        4
+                    ],
+                    })
+                    .collect();
+                let mut dialog = ImportDialog {
+                    searched: true,
+                    found: if candidate_count == 0 {
+                        Vec::new()
+                    } else {
+                        vec![FoundLocation {
+                            location: Location::Path(PathBuf::from(format!(
+                                "C:/Users/测试/Documents/{}/conn",
+                                "long-directory-name/".repeat(15)
+                            ))),
+                            selected: true,
+                        }]
+                    },
+                    report: (candidate_count > 0).then_some(Report {
+                        candidates,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                };
+                for frame in 0..4 {
+                    let mut output = ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(screen),
+                            ..Default::default()
+                        },
+                        |ui| {
+                            assert!(matches!(dialog.show(ui.ctx(), &mut store), Action::Keep));
+                        },
+                    );
+                    output.textures_delta.clear();
+                    if frame == 3 {
+                        let modal = ctx
+                            .memory(|m| m.area_rect(egui::Id::new("session-import")))
+                            .unwrap();
+                        assert!(
+                            modal.height() > size.y * 0.72,
+                            "dialog is too short: {modal:?}"
+                        );
+                        assert!(
+                            screen.contains_rect(modal),
+                            "dialog outside the viewport: {modal:?}"
+                        );
+                        let actions: Vec<_> = output
+                            .shapes
+                            .iter()
+                            .filter_map(|shape| match &shape.shape {
+                                egui::Shape::Text(text)
+                                    if text.galley.text() == t!("Close")
+                                        || text.galley.text().starts_with("Import selected (")
+                                        || text.galley.text().starts_with("导入选中项")
+                                        || text.galley.text() == "Read and preview"
+                                        || text.galley.text() == "读取并预览" =>
+                                {
+                                    Some((shape.clip_rect, text))
+                                }
+                                _ => None,
+                            })
+                            .collect();
+                        assert_eq!(actions.len(), 2, "footer actions must always be painted");
+                        for (clip, text) in actions {
+                            let bounds = text.galley.rect.translate(text.pos.to_vec2());
+                            assert!(
+                                screen.contains_rect(bounds) && clip.contains_rect(bounds),
+                                "footer clipped: {bounds:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn search_results_stay_separate_from_the_import_preview() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::load_from(dir.path(), false);
+        let ctx = Context::default();
+        let mut dialog = ImportDialog {
+            searched: true,
+            searching: true,
+            ..Default::default()
+        };
+        let (tx, rx) = mpsc::channel();
+        dialog.worker = Some(rx);
+        tx.send(Ok(Finished::Found(vec![Location::Path(dir.path().into())])))
+            .unwrap();
+        dialog.poll(&ctx, &store);
+        assert_eq!(dialog.found.len(), 1);
+        assert!(dialog.found[0].selected);
+        assert!(dialog.report.is_none());
+        assert!(dialog.worker.is_none());
+        assert!(!dialog.searching);
     }
 }

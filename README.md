@@ -56,14 +56,14 @@ SFTP 可以作为独立标签页打开，也可以停靠在终端右侧。双栏
 
 ## 下载
 
-最新版本：[v0.3.8](https://github.com/0alexwu0/ImGoSSH/releases/tag/v0.3.8)
+最新版本：[v0.3.9](https://github.com/0alexwu0/ImGoSSH/releases/tag/v0.3.9)
 
 | 平台 | 安装包 | 运行方式 |
 | --- | --- | --- |
-| Windows x86-64 | [ZIP](https://github.com/0alexwu0/ImGoSSH/releases/download/v0.3.8/ImGoSSH-0.3.8-windows-x64.zip) | 解压后运行 `imgossh.exe` |
-| Linux x86-64 | [tar.gz](https://github.com/0alexwu0/ImGoSSH/releases/download/v0.3.8/ImGoSSH-0.3.8-linux-x86_64.tar.gz) | 解压后执行 `./imgossh` |
-| macOS Apple Silicon | [ZIP](https://github.com/0alexwu0/ImGoSSH/releases/download/v0.3.8/ImGoSSH-0.3.8-macos-aarch64.zip) | 解压后执行 `./imgossh` |
-| macOS Intel | [ZIP](https://github.com/0alexwu0/ImGoSSH/releases/download/v0.3.8/ImGoSSH-0.3.8-macos-x86_64.zip) | 解压后执行 `./imgossh` |
+| Windows x86-64 | [ZIP](https://github.com/0alexwu0/ImGoSSH/releases/download/v0.3.9/ImGoSSH-0.3.9-windows-x64.zip) | 解压后运行 `imgossh.exe` |
+| Linux x86-64 | [tar.gz](https://github.com/0alexwu0/ImGoSSH/releases/download/v0.3.9/ImGoSSH-0.3.9-linux-x86_64.tar.gz) | 解压后执行 `./imgossh` |
+| macOS Apple Silicon | [ZIP](https://github.com/0alexwu0/ImGoSSH/releases/download/v0.3.9/ImGoSSH-0.3.9-macos-aarch64.zip) | 解压后执行 `./imgossh` |
+| macOS Intel | [ZIP](https://github.com/0alexwu0/ImGoSSH/releases/download/v0.3.9/ImGoSSH-0.3.9-macos-x86_64.zip) | 解压后执行 `./imgossh` |
 
 每个压缩包都包含图形客户端、`igssh`、`igscp`、`igsftp`、`LICENSE`、`README.md`、使用文档、JumpServer 连接器和反向工作区辅助脚本。Release 页面同时提供 SHA-256 校验值。
 
@@ -72,6 +72,14 @@ Linux 版本面向 glibc 2.35 及以上环境。macOS 版本目前没有开发�
 ```bash
 xattr -dr com.apple.quarantine <解压目录>
 ```
+
+## v0.3.9 更新
+
+- 导入窗口重新设计为左侧工具导航、右侧「选择配置 / 确认连接」两阶段流程，自适应屏幕高度，底部操作固定可见。
+- 打开导入窗口或切换来源时，自动查找该工具的常见会话位置；支持搜索指定目录、识别便携版，以及 Windows PuTTY 注册表会话和 SecureCRT 自定义配置目录。
+- 连接预览改用可搜索的表格，集中显示可导入、重复和需检查状态；兼容性详情按需展开，返回选择位置时保留手动选择的文件。
+
+详细说明见 [v0.3.9 发布说明](docs/release-0.3.9.md)。
 
 ## v0.3.8 更新
 
@@ -159,7 +167,11 @@ xattr -dr com.apple.quarantine <解压目录>
 
 ### 从其他 SSH 工具导入
 
-打开「会话 → 导入 SSH 会话…」，或点击左侧会话面板的「导入…」。选择来源后选择配置文件或目录，预览连接与兼容性提示，再点击「导入选中项」。支持多选文件、分组保留和重复检测；原有会话不删除，主机、端口、用户名和协议相同的连接自动跳过。
+打开「会话 → 导入 SSH 会话…」，或点击左侧会话面板的「导入…」。在左侧选择来源，在右侧选择配置位置并读取，然后预览连接并点击「导入选中项」。支持多选文件、分组保留和重复检测；原有会话不删除，主机、端口、用户名和协议相同的连接自动跳过。
+
+打开窗口或切换来源时，会自动查找该工具的常见会话位置，包括用户配置目录、文档目录、常见安装目录和便携版目录。勾选找到的位置，点击「读取并预览」；也可以点击「自动查找会话」重新扫描，在「手动选择…」菜单中选择文件、目录，或用「搜索指定目录…」查找放在其他位置的便携版。指定目录搜索最多深入 6 层、检查 5000 个条目，仍可手动选择更深位置的文件或目录。Windows 上支持直接读取 PuTTY 当前用户的注册表会话，并读取 SecureCRT 配置目录设置。
+
+导入窗口根据屏幕高度展开，左侧工具列表和右侧内容分别滚动，底部操作保持可见。连接预览使用表格，可搜索名称、主机、用户名或分组；可导入、重复、需检查的连接分别显示状态，点击「检查」查看兼容性详情。可返回选择位置重新读取，已保存的会话在点击最终导入前不会改变。
 
 | 来源 | 可选择的数据 |
 | --- | --- |
