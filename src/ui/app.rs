@@ -1645,18 +1645,12 @@ impl App {
     }
 
     fn copy_selection(&mut self, ctx: &Context) {
-        let Some(tab) = self.tabs.get(self.active) else {
+        let Some(tab) = self.tabs.get_mut(self.active) else {
             return;
         };
-        if let Some(selection) = tab.view.selection {
-            let text = tab
-                .emu
-                .lock()
-                .unwrap()
-                .text_between(selection.start, selection.end);
-            if !text.is_empty() {
-                ctx.copy_text(text);
-            }
+        let text = tab.view.selected_text(&tab.emu.lock().unwrap());
+        if !text.is_empty() {
+            ctx.copy_text(text);
         }
     }
 
@@ -3417,11 +3411,7 @@ impl App {
             TerminalMenuAction::Paste => self.paste_clipboard(),
             TerminalMenuAction::SelectAll => {
                 if let Some(tab) = self.tabs.get_mut(index) {
-                    let (rows, cols) = tab.emu.lock().unwrap().size();
-                    tab.view.selection = Some(term_widget::Selection {
-                        start: (0, 0),
-                        end: (rows.saturating_sub(1), cols.saturating_sub(1)),
-                    });
+                    tab.view.select_all(&tab.emu.lock().unwrap());
                 }
             }
             TerminalMenuAction::ScrollToBottom => {

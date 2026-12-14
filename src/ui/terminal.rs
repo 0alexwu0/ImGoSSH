@@ -23,11 +23,11 @@ use crate::terminal::{
 // Types
 // ---------------------------------------------------------------------------
 
-/// A cell selection, inclusive on both ends.
+/// A selection in stable text coordinates, inclusive on both ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Selection {
-    pub start: (u16, u16),
-    pub end: (u16, u16),
+    pub start: (i64, u16),
+    pub end: (i64, u16),
 }
 
 impl Selection {
@@ -48,7 +48,7 @@ impl Selection {
         s.start == s.end
     }
 
-    fn contains(self, row: u16, col: u16) -> bool {
+    fn contains(self, row: i64, col: u16) -> bool {
         let s = self.normalized();
         if row < s.start.0 || row > s.end.0 {
             return false;
@@ -78,10 +78,59 @@ pub struct State {
     pub want_focus: bool,
     /// Focus once the shell, rather than just authentication, is ready.
     connected_focus: bool,
+    selection_generation: Option<u64>,
     ime: Composition,
     /// Expected glyph advances, kept so that every cell can be dropped back
     /// onto its own column.
     guesses: Guesses,
+}
+
+impl State {
+    /// Remove stale selections after a resize/reset or history eviction.
+    fn sync_selection(&mut self, term: &Emulator) {
+        let generation = term.screen().selection_generation();
+        if self
+            .selection_generation
+            .is_some_and(|old| old != generation)
+        {
+            self.selection = None;
+            self.dragging = false;
+        }
+        self.selection_generation = Some(generation);
+        if let Some(selection) = self.selection {
+            let mut selected = selection.normalized();
+            let retained = term.screen().retained_rows();
+            if selected.end.0 < retained.start || selected.start.0 >= retained.end {
+                self.selection = None;
+                self.dragging = false;
+            } else if selected.start.0 < retained.start {
+                selected.start = (retained.start, 0);
+                self.selection = Some(if selection.start <= selection.end {
+                    selected
+                } else {
+                    Selection {
+                        start: selected.end,
+                        end: selected.start,
+                    }
+                });
+            }
+        }
+    }
+
+    pub fn selected_text(&mut self, term: &Emulator) -> String {
+        self.sync_selection(term);
+        self.selection
+            .map_or_else(String::new, |sel| term.text_between(sel.start, sel.end))
+    }
+
+    pub fn select_all(&mut self, term: &Emulator) {
+        self.sync_selection(term);
+        let (rows, cols) = term.size();
+        self.selection = Some(Selection {
+            start: term.text_position((0, 0)),
+            end: term.text_position((rows.saturating_sub(1), cols.saturating_sub(1))),
+        });
+    }
 }
 
 #[derive(Default)]
@@ -506,7 +555,8 @@ fn paint(
                 col += 1;
                 continue;
             };
-            let run = run_style(first, style.palette, selection, row, col);
+            let text_row = term.text_position((row, 0)).0;
+            let run = run_style(first, style.palette, selection, text_row, col);
             let start = col;
             cells.clear();
             while col < cols {
@@ -518,7 +568,7 @@ fn paint(
                     col += 1;
                     continue;
                 }
-                if run_style(c, style.palette, selection, row, col) != run {
+                if run_style(c, style.palette, selection, text_row, col) != run {
                     break;
                 }
                 // A wide glyph owns its own cell and the one that follows it.
@@ -644,7 +694,7 @@ fn run_style(
     c: &vt100::Cell,
     palette: &Palette,
     selection: Option<Selection>,
-    row: u16,
+    row: i64,
     col: u16,
 ) -> Run {
     // Resolve defaults and bold against their original roles before swapping:
@@ -783,7 +833,21 @@ pub fn show(
     if let Some(notice) = notice {
         out.restart = notice_strip(ui, notice, style, well, strip);
     }
-    let term_state = emu.lock().unwrap().state();
+    let term_state = {
+        let mut term = emu.lock().unwrap();
+        // Scroll before updating the drag endpoint or copying on release.
+        let hovered = ui.input(|i| i.pointer.hover_pos().is_some_and(|p| rect.contains(p)));
+        if hovered {
+            let scroll = ui.input(|i| i.smooth_scroll_delta).y;
+            let lines = (scroll / style.grid.cell.y).trunc() as isize;
+            if lines != 0 {
+                term.scroll(lines);
+                ui.ctx().request_repaint();
+            }
+        }
+        st.sync_selection(&term);
+        term.state()
+    };
 
     // ---- pointer --------------------------------------------------------
     let pointer = ui.input(|i| i.pointer.clone());
@@ -821,6 +885,7 @@ pub fn show(
                         mods,
                     );
                 } else {
+                    let cell = emu.lock().unwrap().text_position(cell);
                     st.selection = Some(Selection {
                         start: cell,
                         end: cell,
@@ -866,7 +931,7 @@ pub fn show(
                     );
                 }
             } else if let Some(sel) = &mut st.selection {
-                sel.end = cell;
+                sel.end = emu.lock().unwrap().text_position(cell);
             }
         }
     }
@@ -883,7 +948,7 @@ pub fn show(
                 // A plain click: clear the old selection.
             } else {
                 st.selection = Some(sel);
-                let text = emu.lock().unwrap().text_between(sel.start, sel.end);
+                let text = st.selected_text(&emu.lock().unwrap());
                 if !text.is_empty() {
                     out.copy = Some(text);
                 }
@@ -891,19 +956,6 @@ pub fn show(
         }
         st.dragging = false;
     }
-    // ---- wheel ----------------------------------------------------------
-    let hovered = ui.input(|i| i.pointer.hover_pos().is_some_and(|p| rect.contains(p)));
-    if hovered {
-        let scroll = ui.input(|i| i.smooth_scroll_delta).y;
-        if scroll.abs() > 1.0 {
-            let lines = (scroll / style.grid.cell.y).trunc() as isize;
-            if lines != 0 {
-                emu.lock().unwrap().scroll(lines);
-                ui.ctx().request_repaint();
-            }
-        }
-    }
-
     // ---- keyboard -------------------------------------------------------
     if focused {
         keyboard(ui, emu, backend, st, term_state, &mut out);
@@ -913,6 +965,7 @@ pub fn show(
     // even when the pointer stops moving before the next repaint.
     {
         let term = emu.lock().unwrap();
+        st.sync_selection(&term);
         paint(
             &ui.painter_at(rect),
             ui.ctx(),
@@ -1171,6 +1224,7 @@ fn keyboard_events(
     state: TermState,
     out: &mut Output,
 ) -> Vec<u8> {
+    st.sync_selection(&emu.lock().unwrap());
     let encoder = InputEncoder(state);
     // IME and key events can arrive in either order within a frame. Reserve
     // the whole batch for composition, including the key that accepts/cancels
@@ -1218,8 +1272,8 @@ fn keyboard_events(
                 let paste_shortcut = (mods.shift && key == egui::Key::Insert)
                     || (modifiers.command && modifiers.shift && key == egui::Key::V);
                 if copy_shortcut {
-                    if let Some(sel) = st.selection {
-                        let text = emu.lock().unwrap().text_between(sel.start, sel.end);
+                    if st.selection.is_some() {
+                        let text = st.selected_text(&emu.lock().unwrap());
                         if !text.is_empty() {
                             out.copy = Some(text);
                         }
@@ -1258,8 +1312,8 @@ fn keyboard_events(
                 bytes.extend(encoder.paste(text));
             }
             egui::Event::Copy | egui::Event::Cut => match st.selection {
-                Some(sel) => {
-                    let text = emu.lock().unwrap().text_between(sel.start, sel.end);
+                Some(_) => {
+                    let text = st.selected_text(&emu.lock().unwrap());
                     if text.is_empty() {
                         bytes.push(0x03);
                     } else {
@@ -2095,6 +2149,21 @@ mod tests {
     /// beneath it sits at a height a test can name without measuring anything.
     fn frames(notice: Option<&Notice>, passes: Vec<Vec<egui::Event>>) -> Drawn {
         let emu = Arc::new(Mutex::new(Emulator::new(24, 80, 0)));
+        terminal_frames(
+            notice,
+            emu,
+            passes
+                .into_iter()
+                .map(|events| (Vec::new(), events))
+                .collect(),
+        )
+    }
+
+    fn terminal_frames(
+        notice: Option<&Notice>,
+        emu: Arc<Mutex<Emulator>>,
+        passes: Vec<(Vec<u8>, Vec<egui::Event>)>,
+    ) -> Drawn {
         let backend = Arc::new(Mutex::new(None));
         let palette = Palette::default();
         let cell = Vec2::new(8.0, 16.0);
@@ -2111,7 +2180,8 @@ mod tests {
         let mut st = State::default();
         let ctx = egui::Context::default();
         let mut drawn = Vec::new();
-        for events in passes {
+        for (bytes, events) in passes {
+            emu.lock().unwrap().feed(&bytes);
             let raw = egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(640.0, 400.0))),
                 events,
@@ -2178,7 +2248,10 @@ mod tests {
                 vec![egui::Event::PointerMoved(position(start)), press],
                 vec![egui::Event::PointerMoved(position(end))],
             ];
-            let selected = Selection { start, end };
+            let selected = Selection {
+                start: (i64::from(start.0), start.1),
+                end: (i64::from(end.0), end.1),
+            };
             let normalized = selected.normalized();
             let last_col = if start.0 == end.0 {
                 normalized.end.1
@@ -2217,6 +2290,204 @@ mod tests {
             assert!(!drawn.dragging);
             assert_eq!(drawn.selection, Some(selected));
         }
+    }
+
+    #[test]
+    fn selected_text_and_highlight_follow_output_and_scrollback() {
+        for reverse in [false, true] {
+            let mut term = Emulator::new(4, 12, 20);
+            term.feed(b"line0\r\nline1\r\nline2\r\nline3\r\nline4\r\nline5");
+            let start = term.text_position((1, 1));
+            let end = term.text_position((2, 3));
+            let mut st = State::default();
+            st.selection = Some(if reverse {
+                Selection {
+                    start: end,
+                    end: start,
+                }
+            } else {
+                Selection { start, end }
+            });
+            assert_eq!(st.selected_text(&term), "ine3\nline");
+            let selected = st.selection.unwrap();
+
+            term.feed(b"\r\nline6");
+            assert_eq!(st.selected_text(&term), "ine3\nline");
+            assert!(selected.contains(term.text_position((0, 1)).0, 1));
+            assert!(!selected.contains(term.text_position((2, 0)).0, 0));
+
+            term.scroll(3);
+            assert_eq!(st.selected_text(&term), "ine3\nline");
+            assert!(selected.contains(term.text_position((3, 1)).0, 1));
+            // New output keeps a scrolled viewport anchored to the same text.
+            let top = term.text_position((0, 0));
+            term.feed(b"\r\nline7");
+            assert_eq!(term.scroll_offset, term.screen().scrollback());
+            assert_eq!(term.text_position((0, 0)), top);
+            assert_eq!(st.selected_text(&term), "ine3\nline");
+
+            term.scroll_to_bottom();
+            let mut events = vec![egui::Event::Copy];
+            let mut out = Output::default();
+            assert!(keyboard_events(
+                &mut events,
+                &Arc::new(Mutex::new(term)),
+                &mut st,
+                TermState::default(),
+                &mut out
+            )
+            .is_empty());
+            assert_eq!(out.copy.as_deref(), Some("ine3\nline"));
+        }
+    }
+
+    #[test]
+    fn selections_survive_full_history_until_the_selected_rows_are_evicted() {
+        for capacity in [0, 2] {
+            let mut term = Emulator::new(3, 8, capacity);
+            term.feed(b"same\r\nsame\r\nsame\r\nsame\r\nsame");
+            let mut st = State::default();
+            st.selection = Some(Selection {
+                start: term.text_position((1, 1)),
+                end: term.text_position((2, 2)),
+            });
+            assert_eq!(st.selected_text(&term), "ame\nsam");
+            term.feed(b"\r\nsame");
+            assert_eq!(st.selected_text(&term), "ame\nsam");
+            assert!(st
+                .selection
+                .unwrap()
+                .contains(term.text_position((0, 1)).0, 1));
+            for _ in 0..capacity + 3 {
+                term.feed(b"\r\nsame");
+            }
+            assert!(st.selected_text(&term).is_empty());
+            assert!(st.selection.is_none());
+        }
+    }
+
+    #[test]
+    fn resize_reset_and_screen_switches_discard_stale_selections() {
+        for change in [
+            b"\x1bc".as_slice(),
+            b"\x1b[?1049h",
+            b"\x1b[?1049h\x1b[?1049l",
+            b"",
+        ] {
+            let mut term = Emulator::new(4, 12, 10);
+            term.feed(b"selected");
+            let mut st = State::default();
+            st.select_all(&term);
+            assert_eq!(st.selected_text(&term), "selected\n\n\n");
+            if change.is_empty() {
+                term.resize(5, 12);
+            } else {
+                term.feed(change);
+            }
+            assert!(st.selected_text(&term).is_empty());
+            assert!(st.selection.is_none());
+        }
+    }
+
+    #[test]
+    fn dragging_across_scrollback_copies_rows_outside_the_viewport() {
+        let emu = Arc::new(Mutex::new(Emulator::new(25, 80, 100)));
+        let pos = Pos2::new(20.0, 88.0); // row 5, column 2
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let text = (0..60)
+            .map(|n| format!("row{n:03}"))
+            .collect::<Vec<_>>()
+            .join("\r\n");
+        let drawn = terminal_frames(
+            None,
+            emu.clone(),
+            vec![
+                (Vec::new(), vec![]),
+                (
+                    text.into_bytes(),
+                    vec![egui::Event::PointerMoved(pos), button(true)],
+                ),
+                (
+                    Vec::new(),
+                    vec![egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: Vec2::new(0.0, 240.0),
+                        modifiers: Modifiers::NONE,
+                        phase: egui::TouchPhase::Move,
+                    }],
+                ),
+                (Vec::new(), vec![button(false)]),
+            ],
+        );
+        let term = emu.lock().unwrap();
+        assert!(
+            term.scroll_offset > 0,
+            "the wheel must scroll during selection"
+        );
+        let selection = drawn.selection.expect("scrolling collapsed the selection");
+        assert_eq!(selection.start, (40, 2));
+        assert_eq!(selection.end, term.text_position((5, 2)));
+        assert!(selection.end.0 < selection.start.0);
+        let first = 40 - term.scroll_offset;
+        let mut lines = vec![format!("w{first:03}")];
+        lines.extend((first + 1..40).map(|n| format!("row{n:03}")));
+        lines.push("row".to_string());
+        let expected = lines.join("\n");
+        assert_eq!(drawn.out.copy.as_deref(), Some(expected.as_str()));
+        assert!(expected.lines().count() > 1);
+    }
+
+    #[test]
+    fn completed_selection_is_painted_on_the_text_after_output_scrolls() {
+        let emu = Arc::new(Mutex::new(Emulator::new(25, 80, 100)));
+        let start = Pos2::new(4.0, 88.0);
+        let end = Pos2::new(44.0, 88.0);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let text = (0..60)
+            .map(|n| format!("row{n:03}"))
+            .collect::<Vec<_>>()
+            .join("\r\n");
+        let drawn = terminal_frames(
+            None,
+            emu.clone(),
+            vec![
+                (Vec::new(), vec![]),
+                (
+                    text.into_bytes(),
+                    vec![egui::Event::PointerMoved(start), button(start, true)],
+                ),
+                (
+                    Vec::new(),
+                    vec![egui::Event::PointerMoved(end), button(end, false)],
+                ),
+                (b"\r\nrow060\r\nrow061".to_vec(), vec![]),
+            ],
+        );
+        assert!(!drawn.dragging);
+        let selection = drawn.selection.unwrap();
+        assert_eq!(
+            emu.lock()
+                .unwrap()
+                .text_between(selection.start, selection.end),
+            "row040"
+        );
+        assert!(
+            drawn.boxes.contains(&Rect::from_min_max(
+                Pos2::new(0.0, 48.0),
+                Pos2::new(48.0, 64.0),
+            )),
+            "the highlight must move from row 5 to row 3"
+        );
     }
 
     /// The notice a session that went away is announced with.

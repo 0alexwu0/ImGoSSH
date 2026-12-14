@@ -494,6 +494,7 @@ impl Emulator {
         let bytes = self.charsets.translate(bytes);
         let queries = self.scanner.feed(&bytes);
         self.parser.process(&bytes);
+        self.scroll_offset = self.parser.screen().scrollback();
         self.take_callbacks();
         if queries.is_empty() {
             self.version += 1;
@@ -557,6 +558,7 @@ impl Emulator {
         let (rows, cols) = (rows.max(2), cols.max(2));
         if (cur_rows, cur_cols) != (rows, cols) {
             self.parser.screen_mut().set_size(rows, cols);
+            self.scroll_offset = self.parser.screen().scrollback();
             self.version += 1;
         }
         (rows, cols)
@@ -607,8 +609,13 @@ impl Emulator {
         out
     }
 
-    /// Text between two grid positions, for selection.
-    pub fn text_between(&self, start: (u16, u16), end: (u16, u16)) -> String {
+    /// Convert a viewport cell to a stable position in the retained text.
+    pub fn text_position(&self, (row, col): (u16, u16)) -> (i64, u16) {
+        (self.screen().row_origin() + i64::from(row), col)
+    }
+
+    /// Text between two stable positions, including rows outside the viewport.
+    pub fn text_between(&self, start: (i64, u16), end: (i64, u16)) -> String {
         let (srow, scol) = start;
         let (erow, ecol) = end;
         let (start_row, start_col) = if (srow, scol) <= (erow, ecol) {
@@ -622,8 +629,9 @@ impl Emulator {
             (srow, scol)
         };
         let cols = self.parser.screen().size().1;
+        let retained = self.screen().retained_rows();
         let mut out = String::new();
-        for row in start_row..=end_row {
+        for row in start_row.max(retained.start)..=end_row.min(retained.end - 1) {
             let from = if row == start_row { start_col } else { 0 };
             let to = if row == end_row {
                 end_col.saturating_add(1).min(cols)
@@ -632,7 +640,7 @@ impl Emulator {
             };
             let mut line = String::new();
             for col in from..to {
-                if let Some(cell) = self.parser.screen().cell(row, col) {
+                if let Some(cell) = self.screen().retained_cell(row, col) {
                     line.push_str(cell.contents());
                 }
             }

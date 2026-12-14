@@ -56,14 +56,14 @@ SFTP 可以作为独立标签页打开，也可以停靠在终端右侧。双栏
 
 ## 下载
 
-最新版本：[v0.3.9](https://github.com/0alexwu0/ImGoSSH/releases/tag/v0.3.9)
+最新版本：[v0.3.10](https://github.com/0alexwu0/ImGoSSH/releases/tag/v0.3.10)
 
 | 平台 | 安装包 | 运行方式 |
 | --- | --- | --- |
-| Windows x86-64 | [ZIP](https://github.com/0alexwu0/ImGoSSH/releases/download/v0.3.9/ImGoSSH-0.3.9-windows-x64.zip) | 解压后运行 `imgossh.exe` |
-| Linux x86-64 | [tar.gz](https://github.com/0alexwu0/ImGoSSH/releases/download/v0.3.9/ImGoSSH-0.3.9-linux-x86_64.tar.gz) | 解压后执行 `./imgossh` |
-| macOS Apple Silicon | [ZIP](https://github.com/0alexwu0/ImGoSSH/releases/download/v0.3.9/ImGoSSH-0.3.9-macos-aarch64.zip) | 解压后执行 `./imgossh` |
-| macOS Intel | [ZIP](https://github.com/0alexwu0/ImGoSSH/releases/download/v0.3.9/ImGoSSH-0.3.9-macos-x86_64.zip) | 解压后执行 `./imgossh` |
+| Windows x86-64 | [ZIP](https://github.com/0alexwu0/ImGoSSH/releases/download/v0.3.10/ImGoSSH-0.3.10-windows-x64.zip) | 解压后运行 `imgossh.exe` |
+| Linux x86-64 | [tar.gz](https://github.com/0alexwu0/ImGoSSH/releases/download/v0.3.10/ImGoSSH-0.3.10-linux-x86_64.tar.gz) | 解压后执行 `./imgossh` |
+| macOS Apple Silicon | [ZIP](https://github.com/0alexwu0/ImGoSSH/releases/download/v0.3.10/ImGoSSH-0.3.10-macos-aarch64.zip) | 解压后执行 `./imgossh` |
+| macOS Intel | [ZIP](https://github.com/0alexwu0/ImGoSSH/releases/download/v0.3.10/ImGoSSH-0.3.10-macos-x86_64.zip) | 解压后执行 `./imgossh` |
 
 每个压缩包都包含图形客户端、`igssh`、`igscp`、`igsftp`、`LICENSE`、`README.md`、使用文档、JumpServer 连接器和反向工作区辅助脚本。Release 页面同时提供 SHA-256 校验值。
 
@@ -72,6 +72,14 @@ Linux 版本面向 glibc 2.35 及以上环境。macOS 版本目前没有开发�
 ```bash
 xattr -dr com.apple.quarantine <解压目录>
 ```
+
+## v0.3.10 更新
+
+- 修复 SSH 终端选区固定在屏幕行号的问题：持续输出或滚轮回看时，选中区域随文字移动。
+- 支持滚动过程中继续拖选并复制跨屏内容，正向和反向选择均保留正确的文本范围。
+- 历史缓冲区满后仍能准确跟踪选区；选中文字被淘汰时裁剪或清除选区，调整终端大小、重置或切换屏幕时清除失效选区。
+
+详细说明见 [v0.3.10 发布说明](docs/release-0.3.10.md)。
 
 ## v0.3.9 更新
 

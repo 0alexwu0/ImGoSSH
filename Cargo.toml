@@ -1,6 +1,6 @@
 [package]
 name = "imgossh"
-version = "0.3.9"
+version = "0.3.10"
 edition = "2021"
 description = "An SSH / SFTP / SCP workstation written in Rust"
 authors = ["Alex.Wu"]
@@ -36,7 +36,7 @@ egui_commonmark = { version = "0.25", default-features = false, features = ["pul
 russh = { version = "0.64", default-features = false, features = ["flate2", "ring", "rsa"] }
 russh-sftp = "3.0"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync", "fs", "process", "signal"] }
-vt100 = "0.16"
+vt100 = { version = "0.16", path = "vendor/vt100" }
 
 anyhow = "1"
 base64 = "0.22"
